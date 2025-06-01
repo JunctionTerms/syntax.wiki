@@ -8,10 +8,12 @@ hr='----------------------------------------------------------------------------
 SCORE=100
 FEE=0.003322
 TIMEFRAMES='1m 15m'
-STRATEGY=/home/runner/user_data/strategies/fibbo.json
-EDGEFILE=user_data/config_examples/config_edge.example.json
-CONFIG=user_data/config_examples/config_exchange.example.json
-PAIRFILE=user_data/config_examples/config_pairlist.example.json
+STRATEGY=/home/runner/user_data/strategies/fibbo.py
+PARAMETERS=/home/runner/user_data/strategies/fibbo.json
+EDGEFILE=/home/runner/user_data/config_examples/config_edge.example.json
+CONFIG=/home/runner/user_data/config_examples/config_exchange.example.json
+PAIRFILE=/home/runner/user_data/config_examples/config_pairlist.example.json
+HYPERFILE=/home/runner/user_data/config_examples/config_hyperopt.example.json
 HYPERPY=/home/runner/venv/lib/python3.11/site-packages/freqtrade/optimize/hyperopt_tools.py
 
 # Define the backtesting duration (in days)
@@ -43,7 +45,6 @@ printenv
 hyperopt() {
 
   # Load JSON and filter by given ID
-  HYPERFILE=user_data/config_examples/config_hyperopt.example.json
   jq -c --argjson ids "[$(echo "$*" | sed 's/ /,/g')]" '.pipelines[] | select(.id as $id | $ids | index($id))' $HYPERFILE | while read -r pipeline; do
     id=$(echo "$pipeline" | jq -r '.id')
     days=$(echo "$pipeline" | jq -r '.days')
@@ -60,12 +61,15 @@ hyperopt() {
       hyperopt_loss=$(echo "$pipeline" | jq -r '.hyperopt_loss')
     done
 
-    echo -e "\n$hr\nID: $id 👉 Running $losses | Spaces: $spaces | Days: $days | Epochs: $epochs\n$hr"
-    freqtrade hyperopt --fee=$FEE --timerange ${start_date}-${end_date} --epochs ${epochs} -j 4 \
+    echo -e "\n$hr\nID: $id 👉 Spaces: $spaces | $hyperopt_loss | Days: $days | Epochs: $epochs\n$hr"
+    freqtrade hyperopt --fee=$FEE --timerange ${start_date}-${end_date} --epochs ${epochs} \
       --spaces ${spaces} --ignore-missing-spaces --hyperopt-loss ${hyperopt_loss} \
-      --enable-protections --analyze-per-epoch  --random-state ${id} \
-      --logfile /dev/null > /dev/null 2>&1
+      --strategy $STRATEGY --strategy-path /home/runner/user_data/strategies \
+      #--enable-protections --analyze-per-epoch  --random-state ${id} -j 4 \
+      --config $CONFIG --logfile /dev/null > /dev/null 2>&1
     freqtrade hyperopt-list
+    cat $PARAMETERS
+    cat user_data/strategies/fibbo.json
 
     echo -e "\n$hr\nRERUN BACKTEST\n$hr"
     freqtrade backtesting --help
@@ -77,19 +81,13 @@ hyperopt() {
     echo "NEW SCORE: $NEW_SCORE"
 
     if (( $(echo "$NEW_SCORE > $OLD_SCORE" | bc -l) )); then
-      cat $STRATEGY
+      cat $PARAMETERS
       curl -L -s -X PATCH \
         -H "Accept: application/vnd.github+json" \
         -H "Authorization: Bearer $GH_TOKEN" \
         -H "X-GitHub-Api-Version: 2022-11-28" \
          https://api.github.com/repos/$TARGET_REPOSITORY/actions/variables/PARAMS_JSON \
-        -d "$(jq -n '{name:"PARAMS_JSON", value:$value}' --arg value "$(cat "$STRATEGY")")"
-
-      curl -s -X POST \
-        -H "Authorization: Bearer ${BEARER}" \
-        -H "Content-Type: application/json" \
-          https://us-central1-feedmapping.cloudfunctions.net/function \
-        --data @${STRATEGY} | jq '.'
+        -d "$(jq -n '{name:"PARAMS_JSON", value:$value}' --arg value "$(cat "$PARAMETERS")")"
     fi
   done
 }
@@ -192,7 +190,7 @@ else
 
   echo -e "\n$hr\nRUN BACKTEST\n$hr"
   freqtrade backtesting --help
-  cat $STRATEGY > /tmp/store.json
+  cat $PARAMETERS > /tmp/store.json
   rm -rf /home/runner/user_data/backtest_results/*
   freqtrade backtesting --fee=$FEE --timerange="$TB" --enable-protections
 

@@ -5,7 +5,8 @@
 import numpy as np  # noqa
 import pandas as pd  # noqa
 from pandas import DataFrame
-from typing import Optional, Union
+from skopt.space import Dimension, Integer
+from typing import Optional, Union, List, Dict
 
 from freqtrade.strategy import (
     BooleanParameter,
@@ -19,11 +20,13 @@ from freqtrade.persistence import Trade
 
 # --------------------------------
 # Add your lib to import here
+import json
 import random
 import logging
 from itertools import product, chain
 from datetime import datetime
 from functools import reduce
+from pathlib import Path
 import talib.abstract as ta
 import pandas_ta as pd_ta
 import freqtrade.vendor.qtpylib.indicators as qtpylib
@@ -51,6 +54,11 @@ def indicator_permutations(profiles, max_indicators=1, include_none=False):
 
 class fibbo(IStrategy):
 
+    # Load the JSON parameters at class level
+    param_file = Path(__file__).parent/'params.json'
+    with open(param_file) as f:
+        param_config = json.load(f)
+
     # Strategy interface version - allow new iterations of the strategy interface.
     # Check the documentation or the Sample strategy to get the latest version.
     INTERFACE_VERSION = 3
@@ -74,18 +82,76 @@ class fibbo(IStrategy):
     use_custom_stoploss = True
 
     # These values can be overridden in the config.
+    # Ref: https://www.freqtrade.io/en/stable/configuration/
     use_exit_signal = True
     exit_profit_only = False
     ignore_roi_if_entry_signal = False
 
-    # Minimal ROI designed for the strategy.
-    # This attribute will be overridden if the config file contains "minimal_roi".
+    # Trailing stop
+    trailing_stop = True
+    trailing_stop_positive = 0.236
+    trailing_stop_positive_offset = 0.786
+    trailing_only_offset_is_reached = True
+
+    # Optional order time in force.
+    order_time_in_force = {"entry": "GTC", "exit": "GTC"}
+
+    ############################################################################
+    # Creating and using a custom loss function
+    # Ref: https://www.freqtrade.io/en/stable/advanced-hyperopt/
+
+    # ROI table:
     minimal_roi = {
-        "0": 0.298,
-        "115": 0.144,
-        "280": 0.055,
-        "507": 0
+        "0": 0.05,
+        "15": 0.04,
+        "51": 0.03,
+        "81": 0.02,
+        "112": 0.01,
+        "154": 0.0001,
+        "400": -10
     }
+
+    class HyperOpt:
+        @staticmethod
+        def generate_roi_table(params: dict):
+            """
+            Generate the ROI table that will be used by Hyperopt
+            This implementation generates the default legacy Freqtrade ROI tables.
+            Change it if you need different number of steps in the generated
+            ROI tables or other structure of the ROI tables.
+            Please keep it aligned with parameters in the 'roi' optimization
+            hyperspace defined by the roi_space method.
+            """
+            roi_table = {}
+            roi_table[0] = 0.05
+            roi_table[params['roi_t6']] = 0.04
+            roi_table[params['roi_t5']] = 0.03
+            roi_table[params['roi_t4']] = 0.02
+            roi_table[params['roi_t3']] = 0.01
+            roi_table[params['roi_t2']] = 0.0001
+            roi_table[params['roi_t1']] = -10
+
+            return roi_table
+
+        @staticmethod
+        def roi_space() -> List[Dimension]:
+            """
+            Values to search for each ROI steps
+            Override it if you need some different ranges for the parameters in the
+            'roi' optimization hyperspace.
+            Please keep it aligned with the implementation of the
+            generate_roi_table method.
+            """
+            return [
+                Integer(240, 720, name='roi_t1'),
+                Integer(120, 240, name='roi_t2'),
+                Integer(90, 120, name='roi_t3'),
+                Integer(60, 90, name='roi_t4'),
+                Integer(30, 60, name='roi_t5'),
+                Integer(1, 30, name='roi_t6'),
+            ]
+
+    ############################################################################
 
     # Hyperoptable parameters
     macd_profiles = {
@@ -105,15 +171,6 @@ class fibbo(IStrategy):
             "signal": 9
         },
     }
-
-    # Trailing stop
-    trailing_stop = True
-    trailing_stop_positive = 0.236
-    trailing_stop_positive_offset = 0.786
-    trailing_only_offset_is_reached = True
-
-    # Optional order time in force.
-    order_time_in_force = {"entry": "GTC", "exit": "GTC"}
 
     fast_demas      = [5, 8, 13, 21]
     slow_emas       = [34, 55, 89, 144]
